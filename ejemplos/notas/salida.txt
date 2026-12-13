@@ -1,9 +1,12 @@
 1 archivo, 3 funciones, 22 mutantes
+0 especificaciones en mutante_specs.py
+Huecos: 1 sin cobertura, 10 sin assert
 Puntaje antes: 50 % (11/22)
 notas.estado: 6 casos
 notas.promedio: 0 casos
 notas.mejor: 2 casos
 Archivo escrito: tests/test_mutante_notas.py
+Huecos: 0 sin cobertura, 1 sin assert
 Puntaje después: 95 % (21/22)
 
 Resumen
@@ -13,7 +16,10 @@ Pruebas antes: 4
 Pruebas después: 12
 
 Mutantes que sobreviven
-  #19 mejor L14: > → >= (posible equivalente)
+  #19 mejor L14: > → >= (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+
+Especificaciones
+  ninguna
 
 Alertas
   promedio([]) → ZeroDivisionError: promedio([]) lanza ZeroDivisionError y la función no la lanza a propósito. Puede ser un error del programa.

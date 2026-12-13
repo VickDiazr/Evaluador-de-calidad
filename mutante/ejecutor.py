@@ -105,11 +105,16 @@ def probar_mutantes(raiz, mutantes, momento, tiempo, hilos=None, al_avanzar=None
 
 
 def _vacio(**extra):
-    return {"salida": None, "repr": None, "comparable": False, "excepcion": None, "lineas": [], "tiempo_agotado": False, **extra}
+    return {"salida": None, "repr": None, "comparable": False, "excepcion": None, "lineas": [], "estado": None, "tiempo_agotado": False, **extra}
 
 
 def _resultado(r):
     res = _vacio(repr=r["repr"], excepcion=r["excepcion"], lineas=r["lineas"])
+    if r.get("estado") is not None:
+        try:
+            res["estado"] = ast.literal_eval(r["estado"])
+        except (ValueError, SyntaxError, MemoryError, RecursionError):
+            pass
     if r["repr"] is not None:
         try:
             res["salida"] = ast.literal_eval(r["repr"])
@@ -125,7 +130,7 @@ def _leer(flujo, cola):
     cola.put(None)
 
 
-def ejecutar_funcion(raiz, modulo, funcion, entradas, reemplazos=None, tiempo=2.0):
+def ejecutar_funcion(raiz, modulo, funcion, entradas, reemplazos=None, tiempo=2.0, tipo="funcion", n_init=0):
     resultados = [None] * len(entradas)
     pendientes = list(range(len(entradas)))
     with copia_temporal(raiz, reemplazos) as carpeta:
@@ -135,7 +140,7 @@ def ejecutar_funcion(raiz, modulo, funcion, entradas, reemplazos=None, tiempo=2.
             cola = queue.Queue()
             threading.Thread(target=_leer, args=(proc.stdout, cola), daemon=True).start()
             try:
-                proc.stdin.write(json.dumps({"modulo": modulo, "funcion": funcion,
+                proc.stdin.write(json.dumps({"modulo": modulo, "funcion": funcion, "tipo": tipo, "n_init": n_init,
                                              "entradas": [repr(entradas[i]) for i in pendientes]}))
                 proc.stdin.close()
             except OSError:
@@ -164,3 +169,25 @@ def ejecutar_funcion(raiz, modulo, funcion, entradas, reemplazos=None, tiempo=2.
                 proc.wait()
             pendientes = pendientes[hecho:] if fallo else []
     return resultados
+
+
+def cobertura(raiz, sin_generadas=False):
+    plugin = Path(__file__).with_name("cobertura_pytest.py")
+    with copia_temporal(raiz, sin_generadas=sin_generadas) as carpeta:
+        shutil.copy(plugin, carpeta / "_mutante_cobertura.py")
+        salida = carpeta / "_mutante_cobertura.json"
+        entorno = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": "0",
+                   "MUTANTE_COBERTURA": str(salida),
+                   "PYTHONPATH": os.pathsep.join(filter(None, [str(carpeta), os.environ.get("PYTHONPATH", "")]))}
+        comando = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "_mutante_cobertura"]
+        proc = _lanzar(comando, carpeta, entorno, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        try:
+            proc.communicate(timeout=300)
+        except subprocess.TimeoutExpired:
+            _matar(proc)
+            proc.communicate()
+            return {}
+        if not salida.exists():
+            return {}
+        datos = json.loads(salida.read_text(encoding="utf-8"))
+    return {k: set(v) for k, v in datos.items()}

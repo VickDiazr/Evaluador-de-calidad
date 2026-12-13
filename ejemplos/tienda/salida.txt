@@ -1,18 +1,23 @@
-1 archivo, 2 funciones, 42 mutantes
-Puntaje antes: 38 % (16/42)
+1 archivo, 2 funciones, 46 mutantes
+0 especificaciones en mutante_specs.py
+Huecos: 7 sin cobertura, 20 sin assert
+Puntaje antes: 41 % (19/46)
 tienda.descuento: 7 casos
 tienda.envio: 5 casos
 Archivo escrito: tests/test_mutante_tienda.py
-Puntaje después: 100 % (42/42)
+Puntaje después: 100 % (46/46)
 
 Resumen
-Puntaje antes: 38 % (16/42)
-Puntaje después: 100 % (42/42)
+Puntaje antes: 41 % (19/46)
+Puntaje después: 100 % (46/46)
 Pruebas antes: 4
 Pruebas después: 16
 
 Mutantes que sobreviven
   ninguno
+
+Especificaciones
+  ninguna
 
 Alertas
   ninguna

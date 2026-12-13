@@ -1,23 +1,30 @@
-1 archivo, 3 funciones, 25 mutantes
-Puntaje antes: 64 % (16/25)
+1 archivo, 3 funciones, 29 mutantes
+0 especificaciones en mutante_specs.py
+Huecos: 2 sin cobertura, 8 sin assert
+Puntaje antes: 66 % (19/29)
 texto.saludo: 3 casos
 texto.digitos: 3 casos
 texto.primero: 0 casos
 Archivo escrito: tests/test_mutante_texto.py
-Puntaje después: 80 % (20/25)
+Huecos: 0 sin cobertura, 6 sin assert
+Puntaje después: 79 % (23/29)
 
 Resumen
-Puntaje antes: 64 % (16/25)
-Puntaje después: 80 % (20/25)
+Puntaje antes: 66 % (19/29)
+Puntaje después: 79 % (23/29)
 Pruebas antes: 4
 Pruebas después: 10
 
 Mutantes que sobreviven
-  #6 digitos L10: < → <= (posible equivalente)
-  #8 digitos L10: 0 → 1 (posible equivalente)
-  #9 digitos L10: 0 → -1 (posible equivalente)
-  #16 digitos L14: // → / (posible equivalente)
-  #18 digitos L14: 10 → 9 (posible equivalente)
+  #6 digitos L10: < → <= (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #8 digitos L10: 0 → 1 (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #9 digitos L10: 0 → -1 (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #10 digitos L11: n = -n → pass (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #19 digitos L14: // → / (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #21 digitos L14: 10 → 9 (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+
+Especificaciones
+  ninguna
 
 Alertas
   primero([]) → IndexError: primero([]) lanza IndexError y la función no la lanza a propósito. Puede ser un error del programa.

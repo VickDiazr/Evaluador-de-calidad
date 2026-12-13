@@ -1,0 +1,59 @@
+1 archivo, 9 funciones, 97 mutantes
+7 especificaciones en mutante_specs.py
+Huecos: 61 sin cobertura, 26 sin assert
+Puntaje antes: 10 % (10/97)
+Especificaciones que no se cumplen: 1 de 7
+banco.Cuenta.__init__: 2 casos
+banco.Cuenta.depositar: 3 casos
+banco.Cuenta.retirar: 2 casos
+banco.Cuenta.es_vip: 2 casos
+banco.cobrar_cuotas: 3 casos
+banco.saldo_total: 2 casos
+banco.resumen: 1 caso
+banco.resumen.suma: 0 casos
+banco.ultimo: 2 casos
+Archivo escrito: tests/test_mutante_banco.py
+Huecos: 3 sin cobertura, 12 sin assert
+Puntaje después: 85 % (82/97)
+
+Resumen
+Puntaje antes: 10 % (10/97)
+Puntaje después: 85 % (82/97)
+Pruebas antes: 3
+Pruebas después: 20
+
+Mutantes que sobreviven
+  #39 cobrar_cuotas L28: 1 → 2 [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #49 cobrar_cuotas L31: 12 → 13 [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #51 cobrar_cuotas L32: tasa = 0.03 → pass [sin cobertura: línea no cubierta por ninguna prueba]
+  #52 cobrar_cuotas L32: 0.03 → 1.03 [sin cobertura: línea no cubierta por ninguna prueba]
+  #53 cobrar_cuotas L32: 0.03 → -0.97 [sin cobertura: línea no cubierta por ninguna prueba]
+  #58 cobrar_cuotas L33: 2 → 3 [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #59 cobrar_cuotas L33: 2 → 1 [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #63 cobrar_cuotas L34: 2 → 3 [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #64 cobrar_cuotas L34: 2 → 1 [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #78 resumen L49: 1 → 2 (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #79 resumen L49: 1 → 0 (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #80 resumen L49: 1 → 2 (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #83 resumen.suma L47: * → / (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #84 resumen.suma L47: > → >= (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+  #87 resumen.suma L47: 0 → -1 (posible equivalente) [sin assert: línea cubierta, pero ningún assert distingue el resultado]
+
+Especificaciones
+  ✓ banco.cobrar_cuotas(100.0, 1) → (100.0, 0.0): cumple · mata 5 mutantes
+  ✓ banco.cobrar_cuotas(100.0, 6) → (112.0, 12.0): cumple · mata 11 mutantes
+  ✗ banco.cobrar_cuotas(100.0, 12) → (136.0, 36.0): no cumple: esperado (136.0, 36.0), obtuvo (124.0, 24.0)
+  ✓ banco.Cuenta.depositar(50.0) → 150.0: cumple · mata 7 mutantes
+  ✓ banco.Cuenta.es_vip() → True: cumple · mata 4 mutantes
+  ✓ banco.Cuenta.es_vip() → False: cumple · mata 3 mutantes
+  ✓ banco.saldo_total({'a': 10.0, 'b': -5.0}) → 10.0: cumple · mata 11 mutantes
+
+Alertas
+  cobrar_cuotas(100.0, 12) → NoCumpleEspecificacion: El código no cumple la especificación (mutante_specs.py, línea 3): esperado (136.0, 36.0), obtuvo (124.0, 24.0).
+
+Funciones no soportadas
+  banco.resumen.suma: función anidada: no se puede llamar desde afuera; sus mutantes se prueban con las entradas de resumen
+
+Archivos generados
+  tests/test_mutante_banco.py
+Reporte escrito: reporte.html

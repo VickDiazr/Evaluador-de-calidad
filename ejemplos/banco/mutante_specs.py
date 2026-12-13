@@ -1,0 +1,7 @@
+spec("banco.cobrar_cuotas", [100.0, 1], (100.0, 0.0))
+spec("banco.cobrar_cuotas", [100.0, 6], (112.0, 12.0))
+spec("banco.cobrar_cuotas", [100.0, 12], (136.0, 36.0))
+spec("banco.Cuenta.depositar", [50.0], 150.0, init=["ana", 100.0], estado={"titular": "ana", "saldo": 150.0, "movimientos": 1})
+spec("banco.Cuenta.es_vip", [], True, init=["ana", 1000.0])
+spec("banco.Cuenta.es_vip", [], False, init=["ana", 999.99])
+spec("banco.saldo_total", [{"a": 10.0, "b": -5.0}], 10.0)

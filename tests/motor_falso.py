@@ -1,7 +1,7 @@
 import time
 from pathlib import Path
 
-from mutante.modelo import Alerta, Caso, Condicion, Funcion, Mutante, Parametro, Resultado
+from mutante.modelo import Alerta, Caso, Condicion, Funcion, Mutante, Parametro, Resultado, Spec
 
 FUENTE = Path(__file__).resolve().parent.parent / "ejemplos" / "notas" / "notas.py"
 
@@ -20,6 +20,7 @@ MUTANTES = [
     (21, 15, "retorno", "a", "None"), (22, 16, "retorno", "b", "None"),
 ]
 DETECTADOS_ANTES = {2, 7, 9, 11, 14, 15, 16, 17, 18, 20, 21}
+SIN_COBERTURA = {1, 3, 4}
 
 CASOS = [
     ("estado", (-1.0,), None, "ValueError", "frontera de nota < 0", [4, 5]),
@@ -103,12 +104,17 @@ class MotorFalso:
             funcion = next(f for f in funciones if f.linea_inicio <= linea <= f.linea_fin)
             mutantes.append(Mutante(
                 id=id_, archivo="notas.py", modulo="notas", funcion=funcion.nombre,
-                linea=linea, columna=original.find(orig), familia=familia,
+                linea=linea, columna=original.find(orig) + 1, familia=familia,
                 original=orig, reemplazo=rep, linea_original=original,
                 linea_mutada=mutada, codigo="\n".join(lineas[:linea - 1] + [mutada] + lineas[linea:]) + "\n",
             ))
         self.resultado.funciones = funciones
         self.resultado.mutantes = mutantes
+        self.resultado.specs = [
+            Spec("notas.estado", (3.0,), "aprobado", 1),
+            Spec("notas.promedio", ([4.0, 5.0],), 4.0, 2),
+            Spec("notas.mejor", (1.0,), 1.0, 3, error="el argumento 2 no es un literal"),
+        ]
         self._evento("log", texto="Analizando notas.py")
         self._evento("progreso", etapa="Analizando", hecho=1, total=1)
         self._evento("log", texto="3 funciones y 22 mutantes")
@@ -123,15 +129,20 @@ class MotorFalso:
                 detectado = m.id in DETECTADOS_ANTES
                 m.antes = "detectado" if detectado else "sobrevive"
                 m.detectado_por = "tests/test_notas.py::test_estado" if detectado else None
+                m.hueco_antes = None if detectado else "sin cobertura" if m.id in SIN_COBERTURA else "sin assert"
             else:
                 m.despues = "sobrevive" if m.id == 19 else "detectado"
                 m.posible_equivalente = m.id == 19
+                m.hueco_despues = "sin assert" if m.id == 19 else None
                 if m.id == 10:
                     m.detectado_por = "tests/test_mutante_notas.py::test_estado[3.0-aprobado]"
                 elif m.despues == "detectado" and m.detectado_por is None:
                     m.detectado_por = "tests/test_mutante_notas.py::test_estado"
             self._evento("progreso", etapa=f"Midiendo ({momento})", hecho=i, total=len(mutantes))
         if momento == "antes":
+            primera, segunda, _ = self.resultado.specs
+            primera.cumple, primera.obtenido, primera.mata = True, "'aprobado'", [10, 12]
+            segunda.cumple, segunda.obtenido = False, "4.5"
             self.resultado.pruebas_antes = 4
         else:
             self.resultado.pruebas_despues = 11

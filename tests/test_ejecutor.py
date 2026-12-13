@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from mutante.ejecutor import copia_temporal, correr_pytest, ejecutar_funcion, medir_base, probar_mutantes
+from mutante.ejecutor import cobertura, copia_temporal, correr_pytest, ejecutar_funcion, medir_base, probar_mutantes
 from mutante.modelo import Mutante
 
 NOTAS = Path(__file__).resolve().parent.parent / "ejemplos" / "notas"
@@ -119,3 +119,73 @@ def test_sin_generadas(notas):
     assert medir_base(notas, sin_generadas=True)[1] == 4
     with copia_temporal(notas, sin_generadas=True) as c:
         assert not (c / "tests" / "test_mutante_notas.py").exists()
+
+
+CLASE = (
+    "class C:\n"
+    "    def __init__(self, a, b=2):\n"
+    "        self.a = a\n"
+    "        self.b = b\n"
+    "        self.o = object()\n"
+    "\n"
+    "    def suma(self, x):\n"
+    "        self.a += x\n"
+    "        return self.a + self.b\n"
+    "\n"
+    "    @staticmethod\n"
+    "    def doble(x):\n"
+    "        return x * 2\n"
+    "\n"
+    "    @classmethod\n"
+    "    def nombre(cls, y):\n"
+    "        return cls.__name__ + str(y)\n"
+)
+
+
+def test_metodo_con_n_init_y_estado(tmp_path):
+    raiz = proyecto(tmp_path, CLASE)
+    r = ejecutar_funcion(raiz, "m", "C.suma", [(1, 2, 10)], tipo="metodo", n_init=2)[0]
+    assert r["salida"] == 13 and r["estado"] == {"a": 11, "b": 2}
+    assert {8, 9} <= set(r["lineas"]) and 3 not in r["lineas"]
+
+
+def test_constructor(tmp_path):
+    raiz = proyecto(tmp_path, CLASE)
+    r = ejecutar_funcion(raiz, "m", "C.__init__", [(5, 6)], tipo="constructor")[0]
+    assert r["salida"] is None and r["comparable"] and r["estado"] == {"a": 5, "b": 6}
+    assert {3, 4} <= set(r["lineas"])
+
+
+def test_estatico_y_de_clase(tmp_path):
+    raiz = proyecto(tmp_path, CLASE)
+    assert ejecutar_funcion(raiz, "m", "C.doble", [(4,)], tipo="estatico")[0]["salida"] == 8
+    r = ejecutar_funcion(raiz, "m", "C.nombre", [(7,)], tipo="de_clase")[0]
+    assert r["salida"] == "C7" and r["estado"] is None
+
+
+def test_excepcion_del_constructor_en_metodo(tmp_path):
+    fuente = "class C:\n    def __init__(self, a):\n        if a < 0:\n            raise ValueError\n\n    def f(self):\n        return 1\n"
+    raiz = proyecto(tmp_path, fuente)
+    r = ejecutar_funcion(raiz, "m", "C.f", [(-1,), (1,)], tipo="metodo", n_init=1)
+    assert r[0]["excepcion"] == "ValueError" and r[1]["salida"] == 1
+
+
+def test_funcion_sin_estado(tmp_path):
+    raiz = proyecto(tmp_path, "def f():\n    return 1\n")
+    assert ejecutar_funcion(raiz, "m", "f", [()])[0]["estado"] is None
+
+
+def test_cobertura(tmp_path):
+    raiz = proyecto(tmp_path, "def f(x):\n    if x:\n        return 1\n    return 2\n")
+    (raiz / "test_m.py").write_text("from m import f\n\n\ndef test_f():\n    assert f(1) == 1\n", encoding="utf-8")
+    cubiertas = cobertura(raiz)
+    assert {1, 2, 3} <= cubiertas["m.py"] and 4 not in cubiertas["m.py"]
+    assert not any(k.startswith("_mutante") for k in cubiertas)
+
+
+def test_cobertura_sin_generadas(tmp_path):
+    raiz = proyecto(tmp_path, "def f(x):\n    return x\n\n\ndef g():\n    return 2\n")
+    (raiz / "test_m.py").write_text("from m import f\n\n\ndef test_f():\n    assert f(1) == 1\n", encoding="utf-8")
+    (raiz / "test_mutante_m.py").write_text("from m import g\n\n\ndef test_g():\n    assert g() == 2\n", encoding="utf-8")
+    assert 6 in cobertura(raiz)["m.py"]
+    assert 6 not in cobertura(raiz, sin_generadas=True)["m.py"]

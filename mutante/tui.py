@@ -14,19 +14,25 @@ from textual.screen import ModalScreen
 from textual.widgets import Label, OptionList, ProgressBar, RichLog, Static
 from textual.widgets.option_list import Option
 
-from mutante.modelo import FAMILIAS, puntaje
+from mutante.modelo import FAMILIAS, HUECOS, estado_final, hueco, puntaje
+from mutante.reporte import (
+    ESTADOS, escribir_reporte, estado_spec, llamada_spec, puntos_de, resultado_spec,
+)
 
-PANELES = ["p1", "p2", "p3", "p4", "detalle"]
+PANELES = ["p1", "p2", "p3", "p4", "p5", "detalle"]
 TITULOS = {
     "p1": "\\[1] Funciones",
     "p3": "\\[3] Pruebas generadas",
     "p4": "\\[4] Alertas",
+    "p5": "\\[5] Especificaciones",
 }
+COLORES_CALOR = {"sobrevive": "on #7a1f1f", "detectado": "on #1f5f2f", "equivalente": "on #7a6a10"}
+ETIQUETAS_HUECO = {"sin cobertura": "sin cubrir", "sin assert": "sin assert"}
+SIN_SPECS = (
+    'No hay mutante_specs.py en el proyecto. Escribe spec("modulo.funcion", [args], esperado) '
+    "para usar tu propio oráculo."
+)
 FILTROS = ["Todos", "Sobreviven", "Cambiaron"]
-ESTADOS = {
-    "detectado": "detectado", "sobrevive": "sobrevivió",
-    "tiempo": "tiempo agotado", None: "sin medir",
-}
 AYUDA = """\
 m          medir (antes; después si ya hay pruebas generadas)
 g          generar pruebas en los valores frontera
@@ -34,10 +40,11 @@ c          ciclo completo: medir, generar y volver a medir
 f          filtro de mutantes: Todos, Sobreviven, Cambiaron
 tab        siguiente panel
 shift+tab  panel anterior
-1 a 4      ir al panel de funciones, mutantes, pruebas o alertas
+1 a 5      ir al panel de funciones, mutantes, pruebas, alertas o especificaciones
 0          ir al detalle
 j / k      bajar / subir (también las flechas)
 ?          abrir o cerrar esta ayuda
+r          escribir el reporte HTML en la carpeta del proyecto
 q          salir"""
 
 
@@ -48,10 +55,6 @@ def pct(mutantes, momento):
 
 def txt_pct(valor):
     return "—" if valor is None else f"{valor} %"
-
-
-def estado_final(m):
-    return m.despues or m.antes
 
 
 def icono(m):
@@ -111,6 +114,7 @@ class MutanteApp(App):
     #derecha { width: 1fr; }
     OptionList { height: 1fr; border: round grey; border-title-color: grey; background: transparent; }
     OptionList:focus { border: round green; border-title-color: green; }
+    #p5 { max-height: 7; }
     #detalle { height: 1fr; border: round grey; border-title-color: grey; padding: 0 1; }
     #detalle:focus { border: round green; border-title-color: green; }
     #registro { height: 12; border: round grey; border-title-color: grey; }
@@ -132,6 +136,8 @@ class MutanteApp(App):
         Binding("2", "ir('p2')", "mutantes"),
         Binding("3", "ir('p3')", "pruebas"),
         Binding("4", "ir('p4')", "alertas"),
+        Binding("5", "ir('p5')", "specs"),
+        Binding("r", "reporte", "reporte"),
         Binding("0", "ir('detalle')", "detalle"),
         Binding("j", "mover(1)", "bajar"),
         Binding("k", "mover(-1)", "subir"),
@@ -155,7 +161,7 @@ class MutanteApp(App):
             yield Static("sin medir", id="puntaje")
         with Horizontal(id="principal"):
             with Vertical(id="izquierda"):
-                for p in ("p1", "p2", "p3", "p4"):
+                for p in ("p1", "p2", "p3", "p4", "p5"):
                     yield OptionList(id=p)
             with Vertical(id="derecha"):
                 with VerticalScroll(id="detalle"):
@@ -166,8 +172,8 @@ class MutanteApp(App):
                         yield ProgressBar(total=1, show_eta=False, id="progreso")
                     yield RichLog(id="log", markup=False, wrap=True)
         yield Static(
-            "m medir · g generar · c ciclo completo · f filtro · tab panel · "
-            "1-4 ir a panel · 0 detalle · ? ayuda · q salir",
+            "m medir · g generar · c ciclo · f filtro · r reporte · tab panel · "
+            "1-5 ir a panel · 0 detalle · ? ayuda · q salir",
             id="pie",
             markup=False,
         )
@@ -237,6 +243,17 @@ class MutanteApp(App):
     def action_ciclo(self):
         self._lanzar("ciclo")
 
+    def action_reporte(self):
+        if self.ocupado:
+            self.notify("Hay una tarea en curso; espera a que termine para escribir el reporte")
+            return
+        try:
+            ruta = escribir_reporte(self.motor.resultado)
+        except OSError as e:
+            self.query_one("#log", RichLog).write(Text(f"No se pudo escribir el reporte: {e}", style="red"))
+            return
+        self.query_one("#log", RichLog).write(f"{datetime.now():%H:%M:%S} Reporte escrito: {ruta}")
+
     def action_filtro(self):
         self.filtro = (self.filtro + 1) % len(FILTROS)
         self._llenar_derivados()
@@ -278,9 +295,10 @@ class MutanteApp(App):
 
         filas = [None] + list(r.funciones)
         textos = [Text("Todo el proyecto")]
+        ancho = min(24, max([12] + [len(f.nombre) for f in r.funciones])) + 1
         for f in r.funciones:
             muts = [m for m in r.mutantes if m.modulo == f.modulo and m.funcion == f.nombre]
-            t = Text(f"{f.nombre:<12}{txt_pct(pct(muts, 'antes'))} → {txt_pct(pct(muts, 'despues'))}")
+            t = Text(f"{f.nombre:<{ancho}}{txt_pct(pct(muts, 'antes'))} → {txt_pct(pct(muts, 'despues'))}")
             if any(a.modulo == f.modulo and a.funcion == f.nombre for a in r.alertas):
                 t.append(" ⚠", style="yellow")
             if f"{f.modulo}.{f.nombre}" in r.no_soportadas:
@@ -306,6 +324,8 @@ class MutanteApp(App):
         textos = []
         for m in muts:
             t = Text.assemble(icono(m), f" #{m.id:<3} L{m.linea:<3} {m.original} → {m.reemplazo}")
+            if estado_final(m) == "sobrevive" and hueco(m):
+                t.append(f"  {ETIQUETAS_HUECO[hueco(m)]}", style="grey62")
             textos.append(t)
         self._llenar("p2", muts, textos, lambda m: m.id)
         self._titulo_mutantes(len(muts))
@@ -313,6 +333,12 @@ class MutanteApp(App):
         casos = [c for c in r.casos if de_f(c)]
         self._llenar("p3", casos, [Text(self._texto_caso(c)) for c in casos],
                      lambda c: (c.funcion, c.entrada))
+        specs = [s for s in r.specs if f is None or s.funcion == f"{f.modulo}.{f.nombre}"]
+        textos_specs = []
+        for s in specs:
+            color = {"✓": "green", "✗": "red", "!": "yellow"}.get(estado_spec(s), "grey50")
+            textos_specs.append(Text.assemble((estado_spec(s), color), f" {llamada_spec(s)}"))
+        self._llenar("p5", specs, textos_specs, lambda s: (s.funcion, s.args, s.init, s.linea))
         alertas = [a for a in r.alertas if de_f(a)]
         self._llenar("p4", alertas, [
             Text.assemble(("⚠ ", "yellow"), f"{llamada(a.funcion, a.entrada)} → {a.excepcion}")
@@ -364,17 +390,19 @@ class MutanteApp(App):
         w = self.focused
         if w is not None and w.id == "detalle":
             return
-        panel = w.id if w is not None and w.id in ("p1", "p2", "p3", "p4") else "p1"
+        panel = w.id if w is not None and w.id in ("p1", "p2", "p3", "p4", "p5") else "p1"
         item = self._actual(panel)
         r = self.motor.resultado
         if panel == "p1":
             cuerpo = self._d_resumen() if item is None else self._d_funcion(item)
         elif item is None:
-            cuerpo = Text("Sin elementos en este panel.", style="grey50")
+            cuerpo = Text(SIN_SPECS if panel == "p5" and not r.specs else "Sin elementos en este panel.", style="grey50")
         elif panel == "p2":
             cuerpo = self._d_mutante(item)
         elif panel == "p3":
             cuerpo = self._d_caso(item)
+        elif panel == "p5":
+            cuerpo = self._d_spec(item)
         else:
             cuerpo = self._d_alerta(item)
         self.query_one("#cuerpo", Static).update(cuerpo)
@@ -388,6 +416,18 @@ class MutanteApp(App):
         return Syntax(codigo, "python", line_numbers=True, start_line=inicio,
                       highlight_lines=resaltar, background_color="default", word_wrap=True)
 
+    def _mapa(self, f, mutantes):
+        sintaxis = self._codigo(f.codigo, f.linea_inicio)
+        rangos = sorted(puntos_de(f, mutantes), key=lambda p: (p[2] - p[0], p[3] - p[1]), reverse=True)
+        for l, c, el, ec, estado, _ in rangos:
+            if estado:
+                sintaxis.stylize_range(COLORES_CALOR[estado], (l, c), (el, ec))
+        leyenda = Text("\n")
+        for estado, nombre in (("sobrevive", "sobrevive"), ("equivalente", "posible equivalente"), ("detectado", "detectado")):
+            leyenda.append(" " + nombre + " ", style=COLORES_CALOR[estado])
+            leyenda.append("  ")
+        return Group(sintaxis, leyenda)
+
     def _d_resumen(self):
         r = self.motor.resultado
         a, d = puntaje(r.mutantes, "antes"), puntaje(r.mutantes, "despues")
@@ -397,9 +437,14 @@ class MutanteApp(App):
         grande.append(txt_pct(pa), style=f"bold {color_pct(pa)}")
         grande.append(" → Después ", style="bold")
         grande.append(txt_pct(pd), style=f"bold {color_pct(pd)}")
+        vivos = [m for m in r.mutantes if estado_final(m) == "sobrevive"]
+        huecos = f"Sobreviven {len(vivos)}: " + ", ".join(
+            f"{sum(hueco(m) == h for m in vivos)} {h}" for h in HUECOS
+        )
         partes = [grande, Text(
             f"Detectados: antes {a[0]}/{a[1]} · después {d[0]}/{d[1]} · mutantes {len(r.mutantes)}\n"
             f"Pruebas: antes {r.pruebas_antes} · después {r.pruebas_despues}\n"
+            + (huecos + "\n" if vivos else "")
         )]
         fam = Table(title="Por familia", title_justify="left", box=box.SIMPLE_HEAD)
         for c in ("Familia", "Antes", "Después"):
@@ -431,7 +476,7 @@ class MutanteApp(App):
         muts = [m for m in r.mutantes if m.modulo == f.modulo and m.funcion == f.nombre]
         partes = [
             Text(f"{f.modulo}.{f.nombre} · {f.archivo}, líneas {f.linea_inicio}-{f.linea_fin}\n", style="bold"),
-            self._codigo(f.codigo, f.linea_inicio),
+            self._mapa(f, r.mutantes),
             Text("\nParámetros", style="bold"),
         ]
         partes += [Text(f"  {p.nombre}: {p.tipo or 'sin tipo'}" + (f" = {p.por_defecto}" if p.por_defecto else ""))
@@ -452,8 +497,12 @@ class MutanteApp(App):
             style="bold",
         )
         diff = Text()
-        diff.append(f"- {m.linea_original.strip()}\n", style="red")
-        diff.append(f"+ {m.linea_mutada.strip()}\n\n", style="green")
+        diff.append(f"@@ {m.archivo}:{m.linea} @@\n", style="cyan")
+        diff.append(f"- {m.linea_original.rstrip()}\n", style="red")
+        diff.append(f"+ {m.linea_mutada.rstrip()}\n", style="green")
+        if hueco(m):
+            diff.append(f"\nHueco: {HUECOS[hueco(m)]}\n", style="yellow")
+        diff.append("\n")
         if m.posible_equivalente:
             quien = Text("Ninguna entrada candidata lo distingue: posible mutante equivalente, revisar a mano.\n",
                          style="magenta")
@@ -478,6 +527,28 @@ class MutanteApp(App):
         else:
             archivo = Text(f"El archivo {ruta.name} todavía no existe.", style="grey50")
         return Group(info, archivo)
+
+    def _d_spec(self, s):
+        r = self.motor.resultado
+        partes = [Text(f"{estado_spec(s)} {llamada_spec(s)}\n", style="bold")]
+        info = [f"Línea en mutante_specs.py: {s.linea}"]
+        if s.init:
+            info.append(f"Init: {s.init!r}")
+        info += [f"Args: {s.args!r}", f"Esperado: {s.esperado!r}"]
+        if s.estado is not None:
+            info.append(f"Estado esperado: {s.estado!r}")
+        partes.append(Text("\n".join(info) + "\n"))
+        if s.error:
+            partes.append(Text(f"\nError: {s.error}\n", style="yellow"))
+        elif s.cumple is None:
+            partes.append(Text("\nTodavía sin medir.\n", style="grey50"))
+        else:
+            partes.append(Text(f"\n{resultado_spec(s)}\n", style="green" if s.cumple else "red"))
+        partes.append(Text("\nMutantes que mata", style="bold"))
+        porid = {m.id: m for m in r.mutantes}
+        matados = [porid[i] for i in s.mata if i in porid]
+        partes += [Text(f"  #{m.id} L{m.linea} {m.original} → {m.reemplazo}") for m in matados] or [Text("  ninguno")]
+        return Group(*partes)
 
     def _d_alerta(self, a):
         f = self._funcion(a.modulo, a.funcion)

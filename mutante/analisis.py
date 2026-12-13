@@ -1,20 +1,21 @@
 import ast
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from antlr4 import CommonTokenStream, InputStream
 from antlr4.error.ErrorListener import ErrorListener
 from antlr4.tree.Tree import ParseTreeWalker, TerminalNode
 
-from mutante.modelo import Condicion, Funcion, Mutante, NoSoportada, Parametro
+from mutante.modelo import Condicion, Funcion, Mutante, NoSoportada, Parametro, Spec
 from mutante.parser.Python3Lexer import Python3Lexer
 from mutante.parser.Python3Parser import Python3Parser as P
 from mutante.parser.Python3ParserListener import Python3ParserListener
 from mutante.parser.Python3ParserVisitor import Python3ParserVisitor
 
 CARPETAS_EXCLUIDAS = {"tests", "test", ".venv", "venv", "__pycache__"}
-ARCHIVOS_EXCLUIDOS = {"conftest.py", "setup.py"}
+ARCHIVOS_EXCLUIDOS = {"conftest.py", "setup.py", "mutante_specs.py"}
 RELACIONALES = {
     "<": ["<=", ">="],
     "<=": ["<"],
@@ -27,6 +28,7 @@ ARITMETICOS = {"+": ["-"], "-": ["+"], "*": ["/"], "/": ["*", "//"], "//": ["/"]
 ASIGNACIONES = {"+=": ["-="], "-=": ["+="], "*=": ["/="], "/=": ["*="]}
 OPERADORES_COMPARACION = set(RELACIONALES)
 SIN_LINEA = {P.NEWLINE, P.INDENT, P.DEDENT, P.EOF}
+RE_NOMBRE = re.compile(r"^[A-Za-z_]\w*$")
 RE_ENTERO = re.compile(r"^\d+$")
 RE_FLOTANTE = re.compile(r"^(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?$")
 
@@ -55,21 +57,84 @@ def parsear(texto):
     return arbol, flujo.tokens
 
 
-def funciones_de_nivel_superior(arbol):
-    for sentencia in arbol.stmt():
+@dataclass
+class Detectada:
+    definicion: object
+    tipo: str
+    nombre: str
+    clase: str | None = None
+    clasedef: object = None
+    clase_decorada: bool = False
+    contenedora: str | None = None
+
+
+def definicion_de(compuesta):
+    decorada = compuesta.decorated()
+    if decorada is not None:
+        interna = decorada.classdef() or decorada.funcdef()
+        if interna is None and decorada.async_funcdef() is not None:
+            interna = decorada.async_funcdef().funcdef()
+        return interna, decorada.decorators()
+    interna = compuesta.classdef() or compuesta.funcdef()
+    if interna is None and compuesta.async_stmt() is not None:
+        interna = compuesta.async_stmt().funcdef()
+    return interna, None
+
+
+def nombres_de_decoradores(decoradores):
+    if decoradores is None:
+        return set()
+    return {d.dotted_name().getText() for d in decoradores.decorator()}
+
+
+def sentencias_de(bloque_o_arbol):
+    for sentencia in bloque_o_arbol.stmt():
         compuesta = sentencia.compound_stmt()
-        if compuesta is None:
+        if compuesta is not None:
+            yield definicion_de(compuesta)
+
+
+def buscar_anidadas(ctx, contenedora, encontradas):
+    for hijo in ctx.getChildren():
+        if isinstance(hijo, (TerminalNode, P.ClassdefContext)):
             continue
-        definicion = compuesta.funcdef()
-        if definicion is None and compuesta.decorated() is not None:
-            decorada = compuesta.decorated()
-            definicion = decorada.funcdef()
-            if definicion is None and decorada.async_funcdef() is not None:
-                definicion = decorada.async_funcdef().funcdef()
-        if definicion is None and compuesta.async_stmt() is not None:
-            definicion = compuesta.async_stmt().funcdef()
-        if definicion is not None:
-            yield definicion
+        if isinstance(hijo, P.FuncdefContext):
+            nombre = f"{contenedora.nombre}.{hijo.name().getText()}"
+            interna = Detectada(hijo, "anidada", nombre, contenedora=contenedora.nombre)
+            encontradas.append(interna)
+            buscar_anidadas(hijo.block(), interna, encontradas)
+        else:
+            buscar_anidadas(hijo, contenedora, encontradas)
+
+
+def detectar_funciones(arbol):
+    encontradas = []
+    for definicion, decoradores in sentencias_de(arbol):
+        if isinstance(definicion, P.FuncdefContext):
+            funcion = Detectada(definicion, "funcion", definicion.name().getText())
+            encontradas.append(funcion)
+            buscar_anidadas(definicion.block(), funcion, encontradas)
+        elif isinstance(definicion, P.ClassdefContext):
+            clase = definicion.name().getText()
+            decorada = decoradores is not None
+            bloque = definicion.block()
+            for metodo, marcas in sentencias_de(bloque):
+                if not isinstance(metodo, P.FuncdefContext):
+                    continue
+                suelto = metodo.name().getText()
+                marcas = nombres_de_decoradores(marcas)
+                if suelto == "__init__":
+                    tipo = "constructor"
+                elif "staticmethod" in marcas:
+                    tipo = "estatico"
+                elif "classmethod" in marcas:
+                    tipo = "de_clase"
+                else:
+                    tipo = "metodo"
+                detectado = Detectada(metodo, tipo, f"{clase}.{suelto}", clase, definicion, decorada)
+                encontradas.append(detectado)
+                buscar_anidadas(metodo.block(), detectado, encontradas)
+    return encontradas
 
 
 def texto_de(texto, ctx):
@@ -127,6 +192,23 @@ def literal_de(texto, expr):
                 return None
         return (ast.literal_eval(texto_de(texto, atomo)),)
     return None
+
+
+def literales_de(texto, prueba):
+    while prueba.getChildCount() == 1 and not isinstance(prueba, P.ExprContext):
+        prueba = prueba.getChild(0)
+    return literal_de(texto, prueba) if isinstance(prueba, P.ExprContext) else None
+
+
+def literal_de_prueba(texto, prueba):
+    return literales_de(texto, prueba) is not None
+
+
+def literal_de_texto(texto, expr_stmt):
+    if expr_stmt.getChildCount() != 1:
+        return False
+    lista = expr_stmt.getChild(0)
+    return lista.getChildCount() == 1 and literal_de_prueba(texto, lista.getChild(0))
 
 
 def condicion_de(texto, comparacion, nombres):
@@ -210,23 +292,55 @@ def nombres_de(ctx):
             yield from nombres_de(hijo)
 
 
-def construir_funcion(texto, lineas, tokens, definicion, relativa):
+def motivo_no_soportada(detectada, tiene_init, sin_self):
+    clase = detectada.clase
+    if detectada.tipo == "anidada":
+        return (
+            "función anidada: no se puede llamar desde afuera; "
+            f"sus mutantes se prueban con las entradas de {detectada.contenedora}"
+        )
+    if detectada.tipo in ("metodo", "de_clase") and sin_self:
+        return "el método no recibe self"
+    if detectada.tipo in ("metodo", "constructor") and detectada.clase_decorada:
+        return f"la clase {clase} tiene decoradores (por ejemplo @dataclass); no se sabe cómo construirla"
+    if detectada.tipo == "metodo" and not tiene_init:
+        bases = detectada.clasedef.arglist()
+        if bases is not None and bases.getText() != "object":
+            return (
+                f"la clase {clase} hereda de {bases.getText()} y no define __init__; "
+                "no se sabe cómo construirla"
+            )
+    return None
+
+
+def construir_funcion(texto, lineas, tokens, detectada, relativa, tiene_init):
+    definicion = detectada.definicion
     inicio = definicion.DEF().symbol.line
     fin = inicio
     for t in tokens[definicion.start.tokenIndex : definicion.stop.tokenIndex + 1]:
         if t.type not in SIN_LINEA:
             fin = max(fin, t.line + texto[t.start : t.stop + 1].count("\n"))
     datos = DatosDeFuncion(texto).analizar(definicion)
+    parametros = datos.parametros
+    sin_self = False
+    if detectada.tipo in ("metodo", "de_clase", "constructor"):
+        sin_self = not parametros or parametros[0].tipo in ("*", "**")
+        if not sin_self:
+            parametros = parametros[1:]
     return Funcion(
         relativa,
         modulo_de(relativa),
-        definicion.name().getText(),
+        detectada.nombre,
         inicio,
         fin,
         "\n".join(lineas[inicio - 1 : fin]),
-        datos.parametros,
+        parametros,
         datos.condiciones,
         datos.excepciones,
+        detectada.tipo,
+        detectada.clase,
+        None,
+        motivo_no_soportada(detectada, tiene_init, sin_self),
     )
 
 
@@ -234,26 +348,33 @@ class PuntosDeMutacion(Python3ParserListener):
     def __init__(self, texto, definiciones):
         self.texto = texto
         self.definiciones = set(definiciones)
-        self.actual = None
-        self.dentro = False
+        self.pila = []
         self.puntos = {}
+
+    @property
+    def actual(self):
+        return self.pila[-1][0] if self.pila else None
+
+    @property
+    def dentro(self):
+        return bool(self.pila) and self.pila[-1][1]
 
     def enterFuncdef(self, ctx):
         if ctx in self.definiciones:
-            self.actual = ctx
+            self.pila.append([ctx, False])
             self.puntos[ctx] = []
 
     def exitFuncdef(self, ctx):
-        if ctx is self.actual:
-            self.actual = None
+        if self.pila and ctx is self.pila[-1][0]:
+            self.pila.pop()
 
     def enterBlock(self, ctx):
-        if ctx.parentCtx is self.actual and self.actual is not None:
-            self.dentro = True
+        if self.pila and ctx.parentCtx is self.pila[-1][0]:
+            self.pila[-1][1] = True
 
     def exitBlock(self, ctx):
-        if ctx.parentCtx is self.actual:
-            self.dentro = False
+        if self.pila and ctx.parentCtx is self.pila[-1][0]:
+            self.pila[-1][1] = False
 
     def agregar(self, inicio, fin, familia, reemplazos, linea, columna):
         original = self.texto[inicio : fin + 1]
@@ -262,6 +383,60 @@ class PuntosDeMutacion(Python3ParserListener):
 
     def agregar_token(self, t, familia, reemplazos):
         self.agregar(t.start, t.stop, familia, reemplazos, t.line, t.column + 1)
+
+    def agregar_ctx(self, ctx, familia, reemplazos):
+        self.agregar(ctx.start.start, ctx.stop.stop, familia, reemplazos, ctx.start.line, ctx.start.column + 1)
+
+    def enterExpr_stmt(self, ctx):
+        if not self.dentro:
+            return
+        anotacion = ctx.annassign()
+        if anotacion is not None and anotacion.getChildCount() < 4:
+            return
+        if literal_de_texto(self.texto, ctx) or texto_de(self.texto, ctx) == "...":
+            return
+        self.agregar_ctx(ctx, "sentencia", ["pass"])
+
+    def enterTrailer(self, ctx):
+        if not self.dentro:
+            return
+        primero = ctx.getChild(0).getText()
+        if primero == "[":
+            self.indice(ctx)
+        elif primero == "(" and ctx.arglist() is not None:
+            self.argumentos(ctx.arglist())
+
+    def indice(self, ctx):
+        lista = ctx.subscriptlist()
+        if lista.getChildCount() != 1 or lista.subscript_(0).getChildCount() != 1:
+            return
+        interno = lista.subscript_(0).getChild(0)
+        padre = ctx.parentCtx
+        while padre is not None and not isinstance(padre, P.Expr_stmtContext):
+            if isinstance(padre, P.AnnassignContext):
+                return
+            padre = padre.parentCtx
+        if literal_de_prueba(self.texto, interno):
+            return
+        cuerpo = texto_de(self.texto, interno)
+        base = cuerpo if RE_NOMBRE.match(cuerpo) else f"({cuerpo})"
+        self.agregar_ctx(interno, "indice", [f"{base} + 1", f"{base} - 1"])
+
+    def argumentos(self, lista):
+        argumentos = lista.argument()
+        for a, b in zip(argumentos, argumentos[1:]):
+            if a.getChildCount() != 1 or b.getChildCount() != 1:
+                continue
+            ta, tb = texto_de(self.texto, a), texto_de(self.texto, b)
+            if ta == tb:
+                continue
+            la, lb = literales_de(self.texto, a.getChild(0)), literales_de(self.texto, b.getChild(0))
+            if la is not None and lb is not None and type(la[0]) is not type(lb[0]):
+                continue
+            separador = self.texto[a.stop.stop + 1 : b.start.start]
+            self.agregar(
+                a.start.start, b.stop.stop, "argumentos", [tb + separador + ta], a.start.line, a.start.column + 1
+            )
 
     def enterComp_op(self, ctx):
         if self.dentro and ctx.getChildCount() == 1:
@@ -339,6 +514,102 @@ class PuntosDeMutacion(Python3ParserListener):
             self.agregar_token(t, "asignacion", ASIGNACIONES.get(t.text, []))
 
 
+class LlamadasSpec(Python3ParserVisitor):
+    def __init__(self, texto):
+        self.texto = texto
+        self.specs = []
+
+    def visitExpr_stmt(self, ctx):
+        raiz = ctx
+        for _ in range(4):
+            raiz = raiz.parentCtx
+        if not isinstance(raiz, P.File_inputContext) or ctx.getChildCount() != 1:
+            return None
+        llamada = ctx.getChild(0)
+        while llamada is not None and not isinstance(llamada, P.Atom_exprContext):
+            llamada = llamada.getChild(0) if llamada.getChildCount() == 1 else None
+        if llamada is None or llamada.getChildCount() != 2 or llamada.atom().getText() != "spec":
+            return None
+        trailer = llamada.trailer(0)
+        if trailer.getChild(0).getText() != "(":
+            return None
+        self.specs.append(self.leer(llamada, trailer.arglist()))
+        return None
+
+    def valor(self, argumento, clave, tipos):
+        try:
+            valor = ast.literal_eval(texto_de(self.texto, argumento))
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+            return None, f"el argumento {clave} no es un literal"
+        if not isinstance(valor, tipos):
+            esperado = " o ".join(t.__name__ for t in tipos)
+            return None, f"el argumento {clave} debe ser de tipo {esperado}"
+        return valor, None
+
+    def leer(self, llamada, lista):
+        linea = llamada.start.line
+        vacia = Spec("", (), None, linea)
+        argumentos = lista.argument() if lista is not None else []
+        posicionales, con_nombre = [], {}
+        for a in argumentos:
+            if a.getChildCount() == 1:
+                posicionales.append(a.test(0))
+            elif a.getChildCount() == 3 and a.getChild(1).getText() == "=":
+                nombre = a.test(0).getText()
+                if nombre not in ("init", "estado"):
+                    vacia.error = f"el argumento {nombre} no existe en spec"
+                    return vacia
+                if nombre in con_nombre:
+                    vacia.error = f"el argumento {nombre} está repetido"
+                    return vacia
+                con_nombre[nombre] = a.test(1)
+            else:
+                vacia.error = "spec no admite argumentos con * o **, ni comprensiones"
+                return vacia
+        if len(posicionales) < 3:
+            vacia.error = "faltan argumentos: spec necesita nombre, args y esperado"
+            return vacia
+        if len(posicionales) > 3:
+            vacia.error = "sobran argumentos: spec recibe nombre, args y esperado (init y estado van con nombre)"
+            return vacia
+        pedidos = [
+            ("nombre", posicionales[0], (str,)),
+            ("args", posicionales[1], (list, tuple)),
+            ("esperado", posicionales[2], (object,)),
+        ] + [(k, v, (list, tuple) if k == "init" else (dict,)) for k, v in con_nombre.items()]
+        valores = {}
+        for clave, nodo, tipos in pedidos:
+            valores[clave], error = self.valor(nodo, clave, tipos)
+            if error:
+                if clave != "nombre":
+                    vacia.funcion = valores.get("nombre") or ""
+                vacia.error = error
+                return vacia
+        return Spec(
+            valores["nombre"],
+            tuple(valores["args"]),
+            valores["esperado"],
+            linea,
+            tuple(valores.get("init", ())),
+            valores.get("estado"),
+        )
+
+
+def leer_specs(raiz) -> list[Spec]:
+    ruta = Path(raiz) / "mutante_specs.py"
+    if not ruta.exists():
+        return []
+    texto = ruta.read_text(encoding="utf-8")
+    try:
+        arbol, _ = parsear(texto)
+    except NoSoportada as e:
+        linea = int(re.search(r"\d+", str(e)).group())
+        return [Spec("", (), None, linea, error=str(e))]
+    visitante = LlamadasSpec(texto)
+    visitante.visit(arbol)
+    return visitante.specs
+
+
 def analizar_archivo(ruta: Path, raiz: Path) -> tuple[list[Funcion], list[Mutante]]:
     ruta, raiz = Path(ruta), Path(raiz)
     relativa = ruta.relative_to(raiz).as_posix()
@@ -347,11 +618,19 @@ def analizar_archivo(ruta: Path, raiz: Path) -> tuple[list[Funcion], list[Mutant
     lineas = texto.split("\n")
     lineas = [l.rstrip("\r") for l in lineas]
     funciones, mutantes = [], []
-    definiciones = list(funciones_de_nivel_superior(arbol))
-    listener = PuntosDeMutacion(texto, definiciones)
+    detectadas = detectar_funciones(arbol)
+    listener = PuntosDeMutacion(texto, [d.definicion for d in detectadas])
     ParseTreeWalker.DEFAULT.walk(listener, arbol)
-    for definicion in definiciones:
-        funcion = construir_funcion(texto, lineas, tokens, definicion, relativa)
+    con_init = {d.clasedef for d in detectadas if d.tipo == "constructor"}
+    construidas = [
+        construir_funcion(texto, lineas, tokens, d, relativa, d.clasedef in con_init) for d in detectadas
+    ]
+    constructores = {d.clasedef: f for d, f in zip(detectadas, construidas) if d.tipo == "constructor"}
+    for d, funcion in zip(detectadas, construidas):
+        if d.tipo == "metodo":
+            funcion.constructor = constructores.get(d.clasedef)
+    for detectada, funcion in zip(detectadas, construidas):
+        definicion = detectada.definicion
         funciones.append(funcion)
         puntos = sorted(listener.puntos[definicion], key=lambda p: p[0])
         for inicio, fin, familia, original, reemplazo, linea, columna in puntos:
