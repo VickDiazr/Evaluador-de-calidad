@@ -1,0 +1,24 @@
+1 archivo, 2 funciones, 42 mutantes
+Puntaje antes: 38 % (16/42)
+tienda.descuento: 7 casos
+tienda.envio: 5 casos
+Archivo escrito: tests/test_mutante_tienda.py
+Puntaje después: 100 % (42/42)
+
+Resumen
+Puntaje antes: 38 % (16/42)
+Puntaje después: 100 % (42/42)
+Pruebas antes: 4
+Pruebas después: 16
+
+Mutantes que sobreviven
+  ninguno
+
+Alertas
+  ninguna
+
+Funciones no soportadas
+  ninguna
+
+Archivos generados
+  tests/test_mutante_tienda.py

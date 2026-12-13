@@ -1,0 +1,25 @@
+1 archivo, 3 funciones, 22 mutantes
+Puntaje antes: 50 % (11/22)
+notas.estado: 6 casos
+notas.promedio: 0 casos
+notas.mejor: 2 casos
+Archivo escrito: tests/test_mutante_notas.py
+Puntaje después: 95 % (21/22)
+
+Resumen
+Puntaje antes: 50 % (11/22)
+Puntaje después: 95 % (21/22)
+Pruebas antes: 4
+Pruebas después: 12
+
+Mutantes que sobreviven
+  #19 mejor L14: > → >= (posible equivalente)
+
+Alertas
+  promedio([]) → ZeroDivisionError: promedio([]) lanza ZeroDivisionError y la función no la lanza a propósito. Puede ser un error del programa.
+
+Funciones no soportadas
+  ninguna
+
+Archivos generados
+  tests/test_mutante_notas.py

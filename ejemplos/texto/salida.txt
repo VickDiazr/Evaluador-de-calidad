@@ -1,0 +1,29 @@
+1 archivo, 3 funciones, 25 mutantes
+Puntaje antes: 64 % (16/25)
+texto.saludo: 3 casos
+texto.digitos: 3 casos
+texto.primero: 0 casos
+Archivo escrito: tests/test_mutante_texto.py
+Puntaje después: 80 % (20/25)
+
+Resumen
+Puntaje antes: 64 % (16/25)
+Puntaje después: 80 % (20/25)
+Pruebas antes: 4
+Pruebas después: 10
+
+Mutantes que sobreviven
+  #6 digitos L10: < → <= (posible equivalente)
+  #8 digitos L10: 0 → 1 (posible equivalente)
+  #9 digitos L10: 0 → -1 (posible equivalente)
+  #16 digitos L14: // → / (posible equivalente)
+  #18 digitos L14: 10 → 9 (posible equivalente)
+
+Alertas
+  primero([]) → IndexError: primero([]) lanza IndexError y la función no la lanza a propósito. Puede ser un error del programa.
+
+Funciones no soportadas
+  ninguna
+
+Archivos generados
+  tests/test_mutante_texto.py
