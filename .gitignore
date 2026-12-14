@@ -2,3 +2,6 @@
 __pycache__/
 .pytest_cache/
 *.pyc
+demo_riesgo/
+mutante.egg-info/
+ejemplos/*/reporte.html
