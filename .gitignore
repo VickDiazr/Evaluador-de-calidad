@@ -2,6 +2,6 @@
 __pycache__/
 .pytest_cache/
 *.pyc
-demo_riesgo/
+creditscore-engine/
 mutante.egg-info/
 ejemplos/*/reporte.html
